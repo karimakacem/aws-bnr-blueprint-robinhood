@@ -33,18 +33,18 @@ healthy, synced nodes. Suitable for production RPC serving.
 
 | Option | Value |
 |---|---|
-| Client | Arbitrum Nitro (`offchainlabs/nitro-node:v3.11.5-7d41882`) |
+| Client | Arbitrum Nitro (`offchainlabs/nitro-node:v3.12.4-960ca0a`) |
 | Networks | `mainnet` (4663), `testnet` (46630) |
 | Deployment modes | `single-node`, `ha-nodes` |
-| Default configuration | `nitro-v3.11.5-full.yml` |
+| Default configuration | `nitro-v3.12.4-full.yml` |
 
 ## Infrastructure Requirements
 
 | Resource | Recommendation |
 |---|---|
-| Instance (x86_64) | `m6i.2xlarge` (8 vCPU, 32 GB) — step up to `m6i.4xlarge` for heavier mainnet load (Robinhood docs recommend 64 GB+ RAM for mainnet) |
-| Instance (ARM_64) | `m7g.2xlarge` |
-| Storage | `gp3`; testnet 1000 GiB, mainnet 2200 GiB (snapshot restore needs ~2x the snapshot size) |
+| Instance (x86_64) | `r6i.2xlarge` (8 vCPU, 64 GB), Robinhood's documented minimum; `r6i.4xlarge` (128 GB) is their recommendation. The testnet sample uses `m6i.2xlarge` (32 GB). |
+| Instance (ARM_64) | `r7g.2xlarge` (8 vCPU, 64 GB) |
+| Storage | `gp3`; testnet 1000 GiB, mainnet 2200 GiB (an Offchain Labs restore needs ~2x the snapshot size; the restored mainnet database is about 1,135 GiB) |
 | Ports | 8547 (RPC), 8548 (WS), 6070 (metrics) — all VPC-internal |
 
 ### Prerequisites
@@ -56,6 +56,13 @@ healthy, synced nodes. Suitable for production RPC serving.
   snapshot's date: after a restore, Nitro replays the inbox from there.
   publicnode's free RPCs refuse older ranges, so the samples default to
   Tenderly's keyless public gateway.
+- Before a fresh node restores anything, `node.sh` checks the L1 RPC: its
+  `eth_chainId` must match the parent chain in `chain-info.json`, and it must
+  answer `eth_getLogs` for the rollup's Sequencer Inbox about 30 days back. A
+  wrong-network or pruned endpoint stops setup within a minute, with the
+  endpoint's own error, instead of failing hours later after the restore.
+  Snapshots older than 30 days need history further back than the check
+  covers.
 - **Testnet only:** the node starts a local *blob proxy* in front of the
   Sepolia beacon. It asks the beacon first and falls back to Blockscout, which
   keeps some, but not all, pruned blob data. Mainnet talks to its
@@ -77,7 +84,7 @@ healthy, synced nodes. Suitable for production RPC serving.
 ### Step 1: Configure Environment
 
 ```bash
-cp blueprints/robinhood/samples/.env-testnet-nitro-full .env
+cp node_modules/aws-bnr-blueprint-robinhood/samples/.env-testnet-nitro-full .env
 # Edit AWS_ACCOUNT_ID, AWS_REGION, and the ROBINHOOD_L1_* endpoints
 ```
 
@@ -125,9 +132,12 @@ curl -s -X POST -H "Content-Type: application/json" \
 | `BC_NETWORK` | `mainnet` or `testnet` | — |
 | `ROBINHOOD_L1_RPC_URL` | Ethereum L1 execution RPC (required) | — |
 | `ROBINHOOD_L1_BEACON_URL` | Ethereum L1 beacon API (required) | — |
-| `ROBINHOOD_RPC_PORT` | JSON-RPC port | `8547` |
-| `ROBINHOOD_WS_PORT` | WebSocket port | `8548` |
-| `ROBINHOOD_METRICS_PORT` | Metrics port | `6070` |
+| `ROBINHOOD_SNAPSHOT_URL` | Offchain Labs snapshot directory URL (see [Database Snapshots](#database-snapshots)) | unset |
+| `SNAPSHOT_ENABLED`, `SNAPSHOT_PROVIDER` | `"true"` and `"blockchain-snapshots"` to restore from Blockchain Snapshots on AWS (mainnet) | `"false"`, unset |
+
+The ports are fixed: 8547 (JSON-RPC), 8548 (WebSocket) and 6070 (metrics,
+bound to `127.0.0.1`). The security group and the HA health check take them
+from `package.json`.
 
 On `mainnet` the node subscribes to both the primary feed and the delayed
 backup feed (`wss://feed.mainnet…` + `wss://delayed-feed.mainnet…`) for
@@ -135,9 +145,49 @@ resilience; on `testnet` it uses the single testnet feed.
 
 ## Database Snapshots
 
-Offchain Labs publishes pruned Nitro database snapshots for both networks. A
-fresh node restores from one on first start instead of syncing from genesis,
-which also avoids the need for an archive-grade L1 endpoint. Find the latest at
+A fresh node restores a pruned Nitro database snapshot on first start instead
+of syncing from genesis, which also avoids the need for an archive-grade L1
+endpoint. There are two sources.
+
+### Blockchain Snapshots on AWS (mainnet)
+
+[Blockchain Snapshots on AWS](https://awslabs.github.io/blockchain-snapshots/)
+publishes the latest Robinhood Chain mainnet snapshot (`robinhood-mainnet-nitro`)
+in S3 in `us-east-1`, `us-east-2`, `eu-west-1` and `ap-northeast-1`. The node
+restores it from the same Region before Nitro starts:
+
+```bash
+SNAPSHOT_ENABLED="true"
+SNAPSHOT_PROVIDER="blockchain-snapshots"
+```
+
+- **Needs a Node Runners checkout from 4 December 2026 or later**
+  ([aws-blockchain-node-runners#416](https://github.com/aws-samples/aws-blockchain-node-runners/pull/416)).
+  The framework grants the instance read access to the snapshot bucket and
+  runs the restore. With an older checkout, `node.sh` stops with an error
+  instead of syncing from genesis.
+- **Needs an S3 gateway VPC endpoint** in the VPC, associated with the route
+  table of the node's subnet (HA: every public subnet). The stack doesn't
+  create or check it: without one, the restore stops at boot with
+  `cannot reach s3://blockchain-snapshots-<region>`. The Node Runners
+  [Blockchain Snapshots guide](https://aws-samples.github.io/aws-blockchain-node-runners/docs/guides/blockchain-snapshots)
+  has the commands to create the endpoint.
+- **Needs the extracted size free.** In November 2026 the snapshot was a
+  781 GB download that extracted to 1.22 TB (about 1,135 GiB), so keep the
+  sample's 2200 GiB volume for growth. In our test in `us-east-1` on an
+  `r6i.2xlarge` with the sample's `gp3` volume, the restore took 39 minutes,
+  limited by the volume's 500 MB/s throughput. Raise `DATA_VOL_1_THROUGHPUT`
+  (and use a larger instance for its network bandwidth) to shorten it.
+- The snapshot is the newest in the catalog at boot. It is not
+  signature-verified; Nitro validates the chain from there as usual.
+- Testnet has no snapshot in the catalog, and synthesis rejects the option for
+  `BC_NETWORK="testnet"`.
+
+`ROBINHOOD_SNAPSHOT_URL` is ignored when this option is on.
+
+### Offchain Labs snapshots
+
+Offchain Labs publishes snapshots for both networks. Find the latest at
 [snapshot-explorer.arbitrum.io](https://snapshot-explorer.arbitrum.io/?chain=Robinhood+Chain)
 (mainnet) or
 [Robinhood Chain Sepolia](https://snapshot-explorer.arbitrum.io/?chain=Robinhood+Chain+Sepolia)
@@ -156,9 +206,10 @@ which also avoids the need for an archive-grade L1 endpoint. Find the latest at
   and the joined archive at the same time. The 2026-10-09 mainnet snapshot is
   925 GiB, so the mainnet samples use `DATA_VOL_1_SIZE="2200"`; testnet
   snapshots are ~250 GiB and fit the default 1000 GiB.
-
-`SNAPSHOT_ENABLED` (the framework's own S3 snapshot restore) stays `"false"`
-for this blueprint.
+- Keep `SNAPSHOT_ENABLED="false"` for this option.
+- During the download, Nitro logs its progress as one long line that grows
+  with every update. Nitro has no flag to change this; the line stops once the
+  download finishes. Blockchain Snapshots on AWS avoids it.
 
 ## Troubleshooting
 
@@ -168,8 +219,18 @@ Primary diagnostics are in CloudWatch Logs and `journalctl`.
   endpoints are reachable and not placeholders.
 - **Testnet blob errors / stuck sync:** check the proxy —
   `sudo journalctl -u blob-proxy -n 100`.
-- **Metrics not appearing:** confirm the node is up and `ROBINHOOD_METRICS_PORT`
-  (6070) is being scraped.
+- **Sync panels empty:** `user-data/syncchecker.sh` reports `c1_block_height`
+  and `c1_blocks_behind` to the `CWAgent` namespace every minute. Check
+  `sudo journalctl -u syncchecker -n 20`. While a snapshot restores, the
+  height is 0 and the gap is the whole chain.
+- **Blockchain Snapshots restore failed:** look for `[blockchain-snapshots]`
+  in the `cloud-init-output` log group. `cannot reach s3://blockchain-snapshots-<region>`
+  means the S3 gateway endpoint is missing from the subnet's route table. Fix
+  it and reboot the instance to retry. See also the Node Runners
+  [troubleshooting guide](https://aws-samples.github.io/aws-blockchain-node-runners/docs/guides/troubleshooting#blockchain-snapshots-on-aws-restore-failed).
+- **`SHA-256 mismatch` for a chain file:** Robinhood republished
+  `chain-info.json` or `genesis.json`. Check what changed against Robinhood's
+  docs, then update the hash in the configuration file.
 - **Health check failures (HA):** the ALB checks RPC port 8547 and accepts
   `200,400` (Nitro answers a plain `GET /` with 400). The port only opens once
   the snapshot is restored, and a mainnet restore takes far longer than the
@@ -191,18 +252,25 @@ See the Node Runners [Troubleshooting Guide](https://aws-samples.github.io/aws-b
 
 ## Upgrades
 
-- **Upgrade the Nitro client:** bump `nitro_image` in
-  `configurations/nitro-v3.11.5-full.yml` (rename the file to the new version)
-  via the `@version-update` workflow, then redeploy.
+- **Upgrade the Nitro client:** run `scripts/bump.sh` (see
+  [Maintenance](#maintenance)), then redeploy.
 - **Rolling updates (HA):** replace instances one at a time through the Auto
   Scaling Group so RPC capacity is preserved.
+- **Host OS updates:** Ubuntu's unattended-upgrades still installs security
+  updates, but `needrestart` is told to leave `node.service` alone, because
+  the container ships its own libraries. A kernel update needs a reboot you
+  schedule yourself.
+- **Stopping the node:** `systemctl stop node` gives Nitro up to 5 minutes to
+  write its state to disk. Killing it sooner makes it roll back to the last
+  saved state on the next start, which can mean hundreds of thousands of
+  blocks to replay.
 
 ## Cost Optimization
 
 - **Storage:** testnet fits in 1000 GiB `gp3`. Mainnet needs 2200 GiB for
-  the snapshot restore; after the restore the database is about 900 GiB, so
-  the extra space is headroom for growth rather than waste.
-- **Compute:** use the ARM_64 option (`m7g.2xlarge`) for a lower price/perf
+  an Offchain Labs restore. The restored database is about 1,135 GiB, so with
+  Blockchain Snapshots on AWS the extra space is headroom for growth.
+- **Compute:** use the ARM_64 option (`r7g.2xlarge`) for a lower price/perf
   point; right-size after observing real load.
 - **Network:** keep the ALB internal unless you must expose RPC publicly.
 
@@ -210,7 +278,16 @@ See the Node Runners [Troubleshooting Guide](https://aws-samples.github.io/aws-b
 
 - RPC, WS, and metrics bind to the instance's internal IP (never `0.0.0.0`); the
   blob proxy binds to `127.0.0.1`.
-- The node runs as the non-root `bcuser` (UID/GID 1002).
+- systemd starts the container as `bcuser` (UID/GID 1002). `bcuser` is in the
+  `docker` group, which is root-equivalent on the host. Inside the container,
+  Nitro runs as the image's own non-root user with `no-new-privileges`, on
+  host networking.
+- The chain data directory (`/data/nitro`) is owned by the image's user with
+  mode `750`. The chain files are mounted read-only and checked against
+  SHA-256 hashes pinned in the configuration file.
+- The testnet blob proxy runs as `bcuser` with `NoNewPrivileges`,
+  `ProtectSystem=strict` and `ProtectHome`, and serves only `/eth/` beacon
+  API paths.
 - The default ALB is internal and restricted to the VPC CIDR; exposing it to the
   internet requires explicitly setting `HA_ALB_INTERNET_FACING` **and**
   `HA_ALB_ALLOWED_CIDR`.
@@ -237,7 +314,8 @@ starts it only when `BC_NETWORK=testnet`.
 
 ## Support
 
-Open an issue in the [aws-blockchain-node-runners](https://github.com/aws-samples/aws-blockchain-node-runners) repository.
+Open an issue in [this repository](https://github.com/karimakacem/aws-bnr-blueprint-robinhood/issues).
+For framework issues, use [aws-blockchain-node-runners](https://github.com/aws-samples/aws-blockchain-node-runners).
 
 ## Maintenance
 
