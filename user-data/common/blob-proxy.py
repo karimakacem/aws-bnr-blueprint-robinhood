@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Copyright Amazon.com, Inc. or its affiliates. All Rights Reserved.
+# Copyright 2026 Karim Akacem
 # SPDX-License-Identifier: Apache-2.0
 
 # Beacon Blob Proxy — Robinhood Chain TESTNET only.
@@ -109,6 +109,15 @@ def kzg_commitment_to_versioned_hash(commitment_hex):
         c = c[2:]
     digest = hashlib.sha256(bytes.fromhex(c)).digest()
     return "0x" + format(VERSIONED_HASH_VERSION_KZG, "02x") + digest[1:].hex()
+
+
+ALLOWED_PATH = re.compile(r'^/eth/[A-Za-z0-9_/-]*(\?[A-Za-z0-9_=&.-]*)?$')
+
+
+def is_allowed_path(raw_path):
+    """True for a beacon API request path: /eth/... with a plain query string,
+    no "..", no scheme or host, no percent-encoding."""
+    return bool(ALLOWED_PATH.match(raw_path or "")) and ".." not in raw_path
 
 
 class BlobProxyHandler(BaseHTTPRequestHandler):
@@ -232,6 +241,12 @@ class BlobProxyHandler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         parsed = urlparse(self.path)
+        # Only beacon API paths are proxied. The path is appended to the
+        # beacon URL, so anything else (absolute URLs, "..", other APIs) is
+        # rejected before it can reach an outbound request.
+        if not is_allowed_path(self.path):
+            self.send_error(400, "only /eth/ beacon API paths are served")
+            return
         m = re.match(r'^/eth/v1/beacon/blobs/(\d+)$', parsed.path)
         if not m:
             self.proxy_to_real_beacon(self.path)

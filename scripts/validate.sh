@@ -13,6 +13,11 @@
 set -euo pipefail
 
 BLUEPRINT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+if compgen -G "$BLUEPRINT_DIR/test/test_*.py" > /dev/null; then
+  echo "==> python unit tests"
+  python3 -m unittest discover -s "$BLUEPRINT_DIR/test" -p 'test_*.py'
+fi
 PKG="$(node -p "require('${BLUEPRINT_DIR}/package.json').name")"
 PROTOCOL="$(node -p "require('${BLUEPRINT_DIR}/package.json')['aws-blockchain-node-runner'].BLOCKCHAIN_PROTOCOL")"
 CORE_REPO="${CORE_REPO:-https://github.com/aws-samples/aws-blockchain-node-runners.git}"
