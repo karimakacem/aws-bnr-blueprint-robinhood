@@ -33,10 +33,10 @@ healthy, synced nodes. Suitable for production RPC serving.
 
 | Option | Value |
 |---|---|
-| Client | Arbitrum Nitro (`offchainlabs/nitro-node:v3.12.4-960ca0a`) |
+| Client | Arbitrum Nitro (`offchainlabs/nitro-node:v3.13.0-b72783f`) |
 | Networks | `mainnet` (4663), `testnet` (46630) |
 | Deployment modes | `single-node`, `ha-nodes` |
-| Default configuration | `nitro-v3.12.4-full.yml` |
+| Default configuration | `nitro-v3.13.0-full.yml` |
 
 ## Infrastructure Requirements
 

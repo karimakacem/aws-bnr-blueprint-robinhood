@@ -1,6 +1,6 @@
 {
   "name": "aws-bnr-blueprint-robinhood",
-  "version": "2.1.0",
+  "version": "2.1.1",
   "description": "Robinhood Chain node runner — an Arbitrum Nitro L2 (mainnet chainId 4663, testnet chainId 46630) running the offchainlabs/nitro-node client via Docker",
   "license": "Apache-2.0",
   "repository": {
@@ -25,11 +25,11 @@
       "single-node",
       "ha-nodes"
     ],
-    "defaultConfiguration": "nitro-v3.12.4-full.yml",
+    "defaultConfiguration": "nitro-v3.13.0-full.yml",
     "availableConfigurations": [
       {
-        "name": "nitro-v3.12.4-full.yml",
-        "version": "v3.12.4-960ca0a",
+        "name": "nitro-v3.13.0-full.yml",
+        "version": "v3.13.0-b72783f",
         "blockchainSnapshots": {
           "mainnet": "robinhood-mainnet-nitro"
         }
