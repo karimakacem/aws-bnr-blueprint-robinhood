@@ -17,7 +17,7 @@
 # Reference: https://docs.robinhood.com/chain/run-a-full-node
 # Nitro image tags: https://hub.docker.com/r/offchainlabs/nitro-node/tags
 
-nitro_image: "offchainlabs/nitro-node:v3.12.4-960ca0a"
+nitro_image: "offchainlabs/nitro-node:v3.13.0-b72783f"
 
 # RPC/WS/metrics API namespaces exposed by the node
 http_api: "net,web3,eth,arb"

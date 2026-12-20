@@ -10,7 +10,7 @@ import { ConfigurationLoader } from '../../lib/core/configuration-loader';
 import { DeploymentMode } from '../../lib/interfaces/enums';
 
 const BLUEPRINT = path.join(process.cwd(), 'node_modules', 'aws-bnr-blueprint-robinhood');
-const CONFIG = 'nitro-v3.12.4-full.yml';
+const CONFIG = 'nitro-v3.13.0-full.yml';
 const SAMPLES: Array<{ file: string; network: string; mode: DeploymentMode; minDataGiB: number }> = [
     { file: '.env-testnet-nitro-full', network: 'testnet', mode: DeploymentMode.SINGLE_NODE, minDataGiB: 1000 },
     // A mainnet restore holds the snapshot parts and the joined archive at once
